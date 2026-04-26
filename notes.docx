@@ -1,0 +1,114 @@
+why lstm?-> rnn disadvantage .... 
+What's wrong with a vanilla RNN
+An RNN has one single hidden state h that gets updated at every time step:
+h_t = tanh(W · h_{t-1} + U · x_t + b)
+That's it. The entire memory of everything the network has seen is compressed into one vector h, which gets completely rewritten at every step. Two fundamental problems emerge from this:
+Problem 1 — Vanishing gradients. When you train an RNN, you backpropagate the error through every time step. At each step, the gradient gets multiplied by the weight matrix W. If W has values slightly less than 1, multiplying it across 100 time steps makes the gradient shrink to essentially zero. The early layers receive no learning signal. The network literally cannot learn that something from 50 words ago matters right now.
+Problem 2 — No selective memory. The RNN has no mechanism to decide "this piece of information is important, keep it" versus "this is noise, discard it." Everything gets mixed together and overwritten with equal aggression at every step.
+A concrete example: in the sentence "The cat, which had been sleeping on the warm mat near the fireplace for most of the afternoon, was hungry" — by the time the RNN reaches "was hungry," it has almost certainly lost the fact that the subject was "the cat." It was overwritten dozens of times.
+
+
+What LSTM adds
+
+The LSTM's key insight is separating short-term working memory (h) from long-term memory (C, the cell state), and using learned gates to control what flows between them.
+
+
+The three gates — what they actually do
+The LSTM introduces three learned gates, each a sigmoid function outputting a value between 0 and 1. Think of 0 as "block completely" and 1 as "let through fully."
+The forget gate looks at the current input and previous hidden state and decides what fraction of the existing cell state to erase. If it outputs 0.02 for some memory slot, it almost completely wipes that slot. If it outputs 0.98, it preserves it almost perfectly.
+The input gate decides what new information to write into the cell state. It pairs a sigmoid (how much to write) with a tanh (what value to write). So the network learns both "should I update this?" and "update it to what?"
+The output gate decides what portion of the cell state to expose as the hidden state h_t — the working memory that gets passed to the next layer or used for prediction.
+
+The cell state — the real innovation
+The cell state C runs like a conveyor belt across all time steps. Crucially, information on this belt is only modified by the gates through multiplication and addition — not a full matrix multiplication like in a plain RNN. This means gradients can flow backwards through time without being repeatedly squashed by a weight matrix. That's the solution to the vanishing gradient problem.
+In a plain RNN, every step involves multiplying by the full weight matrix W, and if its values are even slightly less than 1, 100 multiplications later the gradient is essentially zero. The LSTM's cell state sidesteps this entirely.
+
+A concrete example
+Consider translating: "I grew up in France, studied there for 20 years, and I speak fluent ___"
+The answer is "French." But that depends on remembering "France" from way back at the start of the sentence, across many irrelevant words in between.
+An RNN would almost certainly lose "France" by the time it reaches the blank — it was overwritten too many times. An LSTM's forget gate would learn to keep "France" in the cell state throughout, because it's relevant to the prediction at the end.
+
+When would you still use an RNN?
+Honestly, rarely in modern practice. For very short sequences where long-range dependencies don't exist, and where you want minimal compute, a simple RNN works. But in practice, most people jump straight to LSTMs — or today, skip both in favor of Transformers, which handle long-range dependencies even better using attention mechanisms instead of recurrence.
+The progression is: RNN → LSTM (fixes vanishing gradients) → Transformer (removes recurrence entirely, scales massively).
+
+ hy candidate memorycalculation in lstm
+
+-------------------------------------
+Claude responded: Great question — this is one of the most misunderstood parts of LSTM.
+Great question — this is one of the most misunderstood parts of LSTM.
+
+Let me build up to it from scratch so it clicks completely.
+
+First, recall what the input gate does
+
+The input gate decides how much new information to write into the cell state. It outputs a value between 0 and 1 for each memory slot — essentially a fraction saying "write 80% here, write 10% there."
+
+But here's the problem: the input gate only answers "how much?" It doesn't answer "how much of what?"
+
+That's exactly where candidate memory comes in.
+
+Candidate memory is the "what"
+
+Candidate memory C̃_t (also written as g_t) is a freshly computed proposal — a vector of values that could be written into the cell state this time step. It's calculated as:
+
+C̃_t = tanh(W_c · [h_{t-1}, x_t] + b_c)
+
+It looks at the current input and the previous hidden state, runs them through a tanh, and produces a vector of candidate values ranging from −1 to +1.
+
+Think of it as the LSTM drafting a memo: "Based on what I just saw, here's what I think should be remembered."
+
+The input gate then acts as an editor, deciding how much of that memo actually makes it into long-term memory.
+
+Why not just use the input gate's output directly?
+
+This is the key insight. The input gate is a sigmoid — it outputs values between 0 and 1. These values are great for controlling flow but terrible for representing content.
+
+A memory value of 0.9 from a sigmoid just means "almost fully open." It carries no meaningful information about what to store — it's just a dial position.
+
+You need a separate signal that actually encodes what the new memory content should be. That's candidate memory. The tanh used here outputs −1 to +1, which can represent real content — positive facts, negative corrections, neutral states.
+
+The actual cell state update
+
+Once you have both:
+
+C_t = f_t ⊙ C_{t-1} + i_t ⊙ C̃_t
+
+This single equation does everything:
+
+f_t ⊙ C_{t-1} — forget gate erases parts of old memory
+i_t ⊙ C̃_t — input gate scales candidate memory, then adds it in
+The ⊙ means element-wise multiplication. So at each memory slot, the LSTM independently decides how much old memory to keep and how much new candidate content to blend in.
+
+
+
+Why tanh specifically for candidate memory?
+
+The candidate memory uses tanh — not sigmoid — and this is a deliberate, important choice.
+
+Sigmoid outputs 0 to 1, which only represents "none to full." But memory needs to represent real content — you need to be able to say "this fact is strongly positive," "this fact is strongly negative," or "this fact is neutral." The tanh range of −1 to +1 allows exactly that. A value near −1 can mean "this context strongly contradicts something," +1 can mean "this strongly confirms something," and 0 means "not relevant right now."
+
+A concrete example to make it stick
+
+Suppose your LSTM is reading: "The food was not good"
+
+At the word "good," the raw input looks positive. But the candidate memory computation also sees h_{t-1}, which carries the context of "not" from the previous step. So C̃_t might produce a negative value — capturing "this is actually a negative sentiment" — even though the word itself is positive.
+
+The input gate then decides how strongly to write this corrected understanding into the cell state.
+
+Without candidate memory, the LSTM would have no way to propose this corrected, context-aware value. It would just blindly pass the raw "positive" signal forward.
+
+The separation of concerns — the real reason it exists
+
+The LSTM splits one job into two separate learned computations on purpose:
+
+The input gate (i_t) is trained to answer: "Is now a good time to update memory?" It learns timing — when to pay attention and when to ignore the current input.
+
+The candidate memory (C̃_t) is trained to answer: "If we do update, what should the new value be?" It learns content — what meaning to actually store.
+
+Keeping these two questions separate and letting each be learned independently is what gives the LSTM its expressive power. The network can learn "always pay attention to verbs" (input gate) separately from "encode what the verb means in context" (candidate memory), rather than trying to answer both questions with a single computation.
+
+In one sentence
+
+Candidate memory exists because the input gate can only decide how much to write — you separately need a tanh-bounded, context-aware computation to decide what to write, and that is exactly what C̃_t provides.
+
